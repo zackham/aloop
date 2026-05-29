@@ -208,7 +208,7 @@ class ALoop:
 
     async def stream(
         self,
-        prompt: str,
+        prompt: str | list[dict[str, Any]],
         *,
         system_prompt: str | None = None,
         tools: list[ToolDef] | None = None,
@@ -218,6 +218,9 @@ class ALoop:
         persist_session: bool = True,
         inject_context: bool = True,
         response_format: dict | None = None,
+        # Override the per-request output token cap. None falls back to
+        # min(8192, model.max_output). Pass a larger value for long outputs.
+        max_tokens: int | None = None,
         context: dict | None = None,
         fork_from: str | None = None,
         fork_at: str | None = None,
@@ -608,6 +611,7 @@ class ALoop:
                 async for delta in self._stream_completion(
                     messages, system_prompt, tool_schemas,
                     response_format=response_format,
+                    max_tokens=max_tokens,
                     thinking=self._thinking,
                     reasoning_effort=self._reasoning_effort,
                 ):

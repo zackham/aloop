@@ -64,7 +64,8 @@ The primary interface. Returns an async iterator of events.
 
 ```python
 async for event in backend.stream(
-    "your prompt",
+    "your prompt",                           # str, or a list of OpenAI content
+                                             #   blocks for multimodal (text + image_url)
     system_prompt="Custom system prompt",    # optional, overrides default
     tools=[your_tool_defs],                  # optional, REPLACES entire tool set
     extra_tools=[additional_tools],          # optional, extends default tool set
@@ -73,6 +74,7 @@ async for event in backend.stream(
     inject_context=True,                     # optional, runs gather_context hooks (default True)
     persist_session=True,                    # optional, set False to disable persistence
     response_format={"type": "json_object"}, # optional, for structured output
+    max_tokens=32000,                        # optional, output cap override (default min(8192, model.max_output))
     thinking="enabled",                      # optional, "enabled"/"disabled" — overrides mode/constructor
     reasoning_effort="max",                  # optional, "high"/"max" — overrides mode/constructor
     context={"user_id": "abc123"},           # optional, forwarded to hooks

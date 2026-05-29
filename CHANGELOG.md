@@ -2,6 +2,15 @@
 
 All notable changes to aloop are documented here. Format follows [Keep a Changelog](https://keepachangelog.com/).
 
+## [0.9.0] - 2026-05-29
+
+### Added
+- **Multimodal prompts on `stream()`**: `prompt` now accepts a list of OpenAI content blocks (e.g. `[{"type": "text", ...}, {"type": "image_url", "image_url": {"url": "data:image/png;base64,..."}}]`) in addition to a plain string. The blocks become the user message content verbatim and flow through to vision-capable providers; context-token estimation already handles list content (image blocks count as zero text). Backward compatible — string prompts are unchanged.
+- **`max_tokens` override on `stream()`**: new optional kwarg to set the per-request output cap, threaded through to the request payload. Defaults (unchanged) to `min(8192, model.max_output)` when not supplied — pass a larger value for long outputs.
+
+### Changed
+- `ALoop.stream()` signature: `prompt: str | list[dict]` and a new `max_tokens: int | None` keyword. Both additive and backward compatible.
+
 ## [0.8.0] - 2026-05-02
 
 ### Added
