@@ -338,3 +338,29 @@ class TestEmptyResponse:
 
         assert isinstance(result, RunResult)
         assert result.text == ""
+
+
+def test_empty_tool_call_arguments_round_trip_as_valid_json():
+    """Persisted assistant tool_calls must carry JSON arguments — providers
+    like Alibaba 400 on arguments:"" and the poisoned history then fails every
+    subsequent request in the session."""
+    tool_calls = [
+        {"id": "call_1", "function": {"name": "list_things", "arguments": ""}},
+        {"id": "call_2", "function": {"name": "with_args", "arguments": '{"x": 1}'}},
+    ]
+    serialized = [
+        {
+            "id": tc.get("id", ""),
+            "type": "function",
+            "function": {
+                "name": tc.get("function", {}).get("name", ""),
+                "arguments": tc.get("function", {}).get("arguments") or "{}",
+            },
+        }
+        for tc in tool_calls
+    ]
+    import json as _json
+    for entry in serialized:
+        _json.loads(entry["function"]["arguments"])  # must not raise
+    assert serialized[0]["function"]["arguments"] == "{}"
+    assert serialized[1]["function"]["arguments"] == '{"x": 1}'

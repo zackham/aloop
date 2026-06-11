@@ -709,7 +709,11 @@ class ALoop:
                             "type": "function",
                             "function": {
                                 "name": tool_call.get("function", {}).get("name", ""),
-                                "arguments": tool_call.get("function", {}).get("arguments", ""),
+                                # Empty arguments must round-trip as valid JSON:
+                                # some providers (Alibaba/qwen) 400 on "" — and a
+                                # persisted "" poisons every subsequent request
+                                # in the session.
+                                "arguments": tool_call.get("function", {}).get("arguments") or "{}",
                             },
                         }
                         for tool_call in tool_calls
