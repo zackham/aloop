@@ -438,3 +438,115 @@ async def test_per_call_kwargs_override_mode_thinking(tmp_path, monkeypatch):
 
     assert captured["thinking"] == "disabled"
     assert captured["reasoning_effort"] == "high"
+
+
+# ---------------------------------------------------------------------------
+# OpenRouter unified `reasoning` object mapping
+# ---------------------------------------------------------------------------
+
+def _capture_payload_client(captured_payload: dict):
+    class _MockResponse:
+        status_code = 200
+
+        async def aiter_lines(self):
+            yield 'data: {"choices":[{"delta":{"content":"ok"}}]}'
+            yield "data: [DONE]"
+
+        async def aread(self):
+            return b""
+
+    class _MockStream:
+        def __init__(self, response):
+            self._response = response
+
+        async def __aenter__(self):
+            return self._response
+
+        async def __aexit__(self, *args):
+            return False
+
+    class _MockClient:
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *args):
+            return False
+
+        def stream(self, method, url, *, json, headers):
+            captured_payload.update(json)
+            return _MockStream(_MockResponse())
+
+    return _MockClient()
+
+
+async def test_openrouter_maps_thinking_to_unified_reasoning_object():
+    """Via OpenRouter, thinking/reasoning_effort become the `reasoning` object
+    (provider-native fields are dropped by OpenRouter for most models)."""
+    import httpx
+    backend = ALoop(model="qwen/qwen3.7-max", api_key="test-key", provider="openrouter")
+
+    captured_payload: dict = {}
+    with patch.object(httpx, "AsyncClient", return_value=_capture_payload_client(captured_payload)):
+        async for _ in backend._stream_completion(
+            messages=[{"role": "user", "content": "hi"}],
+            system_prompt=None,
+            tools=None,
+            thinking="enabled",
+            reasoning_effort="max",
+        ):
+            pass
+
+    assert captured_payload.get("reasoning") == {"enabled": True, "effort": "high"}
+    assert "thinking" not in captured_payload
+    assert "reasoning_effort" not in captured_payload
+
+
+async def test_openrouter_reasoning_effort_alone_enables_reasoning():
+    import httpx
+    backend = ALoop(model="deepseek/deepseek-v4-pro", api_key="test-key", provider="openrouter")
+
+    captured_payload: dict = {}
+    with patch.object(httpx, "AsyncClient", return_value=_capture_payload_client(captured_payload)):
+        async for _ in backend._stream_completion(
+            messages=[{"role": "user", "content": "hi"}],
+            system_prompt=None,
+            tools=None,
+            reasoning_effort="high",
+        ):
+            pass
+
+    assert captured_payload.get("reasoning") == {"enabled": True, "effort": "high"}
+
+
+async def test_openrouter_thinking_disabled_maps_to_enabled_false():
+    import httpx
+    backend = ALoop(model="qwen/qwen3.7-max", api_key="test-key", provider="openrouter")
+
+    captured_payload: dict = {}
+    with patch.object(httpx, "AsyncClient", return_value=_capture_payload_client(captured_payload)):
+        async for _ in backend._stream_completion(
+            messages=[{"role": "user", "content": "hi"}],
+            system_prompt=None,
+            tools=None,
+            thinking="disabled",
+            reasoning_effort="high",
+        ):
+            pass
+
+    assert captured_payload.get("reasoning") == {"enabled": False}
+
+
+async def test_openrouter_omits_reasoning_when_unset():
+    import httpx
+    backend = ALoop(model="qwen/qwen3.7-max", api_key="test-key", provider="openrouter")
+
+    captured_payload: dict = {}
+    with patch.object(httpx, "AsyncClient", return_value=_capture_payload_client(captured_payload)):
+        async for _ in backend._stream_completion(
+            messages=[{"role": "user", "content": "hi"}],
+            system_prompt=None,
+            tools=None,
+        ):
+            pass
+
+    assert "reasoning" not in captured_payload

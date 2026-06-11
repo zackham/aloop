@@ -1493,12 +1493,31 @@ class ALoop:
             payload["provider"] = {"order": list(self.model_config.provider_order)}
 
         # Reasoning controls (DeepSeek V4 and other reasoning-capable providers).
-        # Sent top-level; OpenAI-compatible endpoints that don't recognize them
-        # ignore unknown fields.
-        if thinking in ("enabled", "disabled"):
-            payload["thinking"] = {"type": thinking}
-        if reasoning_effort:
-            payload["reasoning_effort"] = reasoning_effort
+        if self.provider.supports_provider_routing:
+            # OpenRouter normalizes reasoning across providers via a unified
+            # `reasoning` object; provider-native fields like `thinking` /
+            # `reasoning_effort` are dropped for models that don't list them
+            # in supported_parameters. Map onto the unified shape.
+            reasoning_payload: dict[str, Any] = {}
+            if thinking == "enabled":
+                reasoning_payload["enabled"] = True
+            elif thinking == "disabled":
+                reasoning_payload["enabled"] = False
+            if reasoning_effort and thinking != "disabled":
+                # OpenRouter accepts effort low|medium|high; map our "max" down.
+                reasoning_payload["effort"] = (
+                    "high" if reasoning_effort == "max" else reasoning_effort
+                )
+                reasoning_payload.setdefault("enabled", True)
+            if reasoning_payload:
+                payload["reasoning"] = reasoning_payload
+        else:
+            # Direct provider endpoints: send native fields. OpenAI-compatible
+            # endpoints that don't recognize them ignore unknown fields.
+            if thinking in ("enabled", "disabled"):
+                payload["thinking"] = {"type": thinking}
+            if reasoning_effort:
+                payload["reasoning_effort"] = reasoning_effort
 
         headers = {"Authorization": f"Bearer {self.api_key}"}
         headers.update(self.provider.extra_headers)
