@@ -2,6 +2,34 @@
 
 All notable changes to aloop are documented here. Format follows [Keep a Changelog](https://keepachangelog.com/).
 
+## [0.10.0] - 2026-07-08
+
+### Added
+- **Native xAI Responses API provider (`xai`)**: first-class support for xAI's preferred `/v1/responses` surface (their OpenAI-compat chat endpoint is the legacy layer). New `responses_api.py` transport normalizes the native wire format onto the existing agent-loop delta contract, so sessions, tools, compaction, and events all work unchanged. Built-in `xai` provider (auth via `XAI_API_KEY`, model IDs like `grok-4.5`).
+- **`ProviderConfig.api` field** (`"chat_completions"` default | `"responses"`): selects the wire format per provider. User providers in `~/.aloop/providers.json` can set `"api": "responses"`.
+- **Server-side tool-round chaining via `previous_response_id`**: within one `stream()` call, each tool round sends only the new `function_call_output` items and chains the rest server-side — the model keeps its (encrypted) reasoning context between rounds, and chained input bills at xAI's cached rate. A structural fingerprint guard falls back to a full history rebuild on compaction or session edits; `previous_response_not_found` (server eviction) recovers the same way. Requires `store: true`; set `ALOOP_XAI_STORE=0` to disable storage and chaining (full re-send per round, nothing retained at rest).
+- **Exact provider-billed cost**: xAI usage carries `cost_in_usd_ticks` (1 tick = 1e-10 USD, includes the cached-input discount). Surfaced as `cost_usd_exact` in usage deltas and preferred over registry-price estimates in `cost_usd` / `LOOP_END` / `complete()`.
+- **Structured outputs on the responses path**: chat-style `response_format` maps onto the Responses `text.format` field (`/v1/responses` rejects `response_format` outright); the `json_schema` envelope is flattened per xAI's contract.
+- **Multimodal input conversion**: OpenAI chat `text` / `image_url` content blocks convert to Responses `input_text` / `input_image` blocks.
+
+### Fixed
+- **Nested reasoning effort on `/v1/responses`**: xAI silently ignores the top-level `reasoning_effort` field on the Responses endpoint (verified by live probe — reasoning-token burn stays at the default). The responses path sends the honored nested `reasoning: {"effort": ...}` object (`"max"` maps to `"high"`).
+- **Compaction summarization on responses providers**: `_summarize` previously POSTed a chat-completions payload to the provider base URL, which a Responses endpoint rejects; it now speaks the native format there (non-streaming, `store: false`).
+
+### Changed
+- `_stream_completion` accepts a `chain` kwarg (per-`stream()`-call `previous_response_id` state; `None` — e.g. from `complete()` — disables chaining). Backward compatible; test doubles that patch `_stream_completion` need the extra kwarg in their signature.
+
+### Tests
+- 23 new tests: converters (history → input items, flat tools, `text.format` mapping, bookkeeping-key hygiene), SSE parsing (text/reasoning deltas, tool calls and usage from `response.completed`, exact cost), chain bookkeeping (increment-only payloads, compaction invalidation, `previous_response_not_found` fallback, `ALOOP_XAI_STORE=0`), and ALoop wiring (provider routing, exact-cost preference). Wire shapes mirror live probes against `api.x.ai`.
+
+## [0.9.1] - 2026-06-17
+
+*(Backfilled — this release shipped without a changelog entry.)*
+
+### Fixed
+- **OpenRouter reasoning controls**: `thinking` / `reasoning_effort` now map onto OpenRouter's unified `reasoning` object (`{"enabled": ..., "effort": ...}`) instead of the provider-native top-level fields, which OpenRouter drops for models that don't list them in `supported_parameters`. Direct providers still receive the native fields.
+- **Empty tool-call arguments round-trip as `"{}"`** rather than `""` — some providers (Alibaba/qwen) 400 on an empty-string arguments field, and a persisted `""` poisoned every subsequent request in the session.
+
 ## [0.9.0] - 2026-05-29
 
 ### Added
