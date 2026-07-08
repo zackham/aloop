@@ -24,6 +24,9 @@ class ProviderConfig:
     extra_headers: dict[str, str] = field(default_factory=dict)
     # OpenRouter-specific: provider routing
     supports_provider_routing: bool = False
+    # Wire format: "chat_completions" (OpenAI-compat, default) or "responses"
+    # (xAI's native Responses API — see responses_api.py).
+    api: str = "chat_completions"
     notes: str = ""
 
 
@@ -77,6 +80,20 @@ PROVIDERS: dict[str, ProviderConfig] = {
         status="tested",
         notes="DeepSeek direct API (OpenAI-compat). Model IDs: deepseek-v4-pro, deepseek-v4-flash. Both support 1M context, tool calling, and thinking mode (controlled via the thinking and reasoning_effort kwargs).",
     ),
+    "xai": ProviderConfig(
+        name="xAI (Grok)",
+        base_url="https://api.x.ai/v1/responses",
+        env_key="XAI_API_KEY",
+        status="tested",
+        api="responses",
+        notes=(
+            "Native xAI Responses API — their preferred surface (the OpenAI-compat "
+            "chat endpoint is the legacy layer). Model IDs: grok-4.5, etc. Reasoning "
+            "is always on; effort via reasoning_effort (nested reasoning.effort on "
+            "the wire). Tool rounds chain server-side via previous_response_id; "
+            "set ALOOP_XAI_STORE=0 to disable storage + chaining."
+        ),
+    ),
     "together": ProviderConfig(
         name="Together AI",
         base_url="https://api.together.xyz/v1/chat/completions",
@@ -122,6 +139,7 @@ def _load_user_providers() -> dict[str, ProviderConfig]:
             env_key=raw.get("env_key", ""),
             status="community",
             extra_headers=raw.get("extra_headers", {}),
+            api=raw.get("api", "chat_completions"),
             notes=raw.get("notes", "User-configured provider."),
         )
     return custom

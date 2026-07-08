@@ -26,7 +26,7 @@ def _capture_completion_kwargs(captured: dict):
 
     async def _capture(messages, system_prompt, tools, response_format=None,
                        *, temperature=None, max_tokens=None,
-                       thinking=None, reasoning_effort=None):
+                       thinking=None, reasoning_effort=None, chain=None):
         captured["messages"] = messages
         captured["max_tokens"] = max_tokens
         yield {"type": "text", "text": "ok"}

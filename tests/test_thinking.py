@@ -45,7 +45,7 @@ def _make_payload_capturing_completion(captured: dict):
 
     async def _capture(messages, system_prompt, tools, response_format=None,
                       *, temperature=None, max_tokens=None,
-                      thinking=None, reasoning_effort=None):
+                      thinking=None, reasoning_effort=None, chain=None):
         captured["thinking"] = thinking
         captured["reasoning_effort"] = reasoning_effort
         yield {"type": "text", "text": "ok"}

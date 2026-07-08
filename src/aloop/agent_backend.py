@@ -142,6 +142,10 @@ class ALoop:
 
         self._input_tokens = 0
         self._output_tokens = 0
+        # Exact provider-billed cost accumulated from usage deltas (xAI
+        # Responses). 0.0 means "not reported" → cost_usd falls back to the
+        # registry-price estimate.
+        self._provider_cost_usd = 0.0
         self.compaction_settings = self.config.compaction
         self._last_compaction: CompactionEntry | None = None
         self._last_usage: dict | None = None
@@ -192,6 +196,12 @@ class ALoop:
 
     @property
     def cost_usd(self) -> float:
+        # Prefer exact provider-billed cost when the API reports it (xAI
+        # Responses `cost_in_usd_ticks`); estimate from registry prices
+        # otherwise. Within one stream() call the provider is fixed, so the
+        # two never mix meaningfully.
+        if self._provider_cost_usd:
+            return self._provider_cost_usd
         return (
             self._input_tokens * self.model_config.cost_input / 1_000_000
             + self._output_tokens * self.model_config.cost_output / 1_000_000
@@ -537,8 +547,14 @@ class ALoop:
 
         self._input_tokens = 0
         self._output_tokens = 0
+        self._provider_cost_usd = 0.0
         self._last_usage = None
         self._last_usage_index = None
+
+        # Responses-API chain state, scoped to this stream() call: lets the
+        # tool loop chain iterations server-side via previous_response_id
+        # (see responses_api.py). Harmless (unused) on chat-completions.
+        responses_chain: dict = {}
 
         # Emit LOOP_START before the first turn
         yield InferenceEvent(
@@ -614,6 +630,7 @@ class ALoop:
                     max_tokens=max_tokens,
                     thinking=self._thinking,
                     reasoning_effort=self._reasoning_effort,
+                    chain=responses_chain,
                 ):
                     delta_type = delta.get("type")
 
@@ -660,6 +677,12 @@ class ALoop:
                         self._output_tokens += int(
                             usage.get("completion_tokens", usage.get("output_tokens", 0)) or 0
                         )
+                        # Exact provider-billed cost (xAI Responses reports
+                        # cost_in_usd_ticks). Preferred over the registry
+                        # estimate in cost_usd when present.
+                        exact = usage.get("cost_usd_exact")
+                        if exact:
+                            self._provider_cost_usd += float(exact)
 
                     elif delta_type == "error":
                         evt = InferenceEvent.error(delta["message"])
@@ -1130,7 +1153,8 @@ class ALoop:
 
         input_tokens = int(usage.get("prompt_tokens") or 0)
         output_tokens = int(usage.get("completion_tokens") or 0)
-        cost = (
+        exact = usage.get("cost_usd_exact")
+        cost = float(exact) if exact else (
             (input_tokens / 1_000_000) * self.model_config.cost_input
             + (output_tokens / 1_000_000) * self.model_config.cost_output
         )
@@ -1210,6 +1234,34 @@ class ALoop:
         system_prompt: str,
         model: ModelConfig,
     ) -> str:
+        # Responses-API providers (xAI) reject chat-completions payloads —
+        # build the native non-streaming equivalent and parse `output`.
+        # store=False: a throwaway summarization has no chaining value.
+        if self.provider.api == "responses":
+            from .responses_api import build_input_items
+
+            payload = {
+                "model": model.id,
+                "input": [{"role": "system", "content": system_prompt}] + build_input_items(messages),
+                "max_output_tokens": min(4096, model.max_output),
+                "stream": False,
+                "store": False,
+            }
+            headers = {"Authorization": f"Bearer {self.api_key}"}
+            headers.update(self.provider.extra_headers)
+            timeout = httpx.Timeout(timeout=120.0, connect=30.0)
+            async with httpx.AsyncClient(timeout=timeout) as client:
+                response = await client.post(self.provider.base_url, json=payload, headers=headers)
+                response.raise_for_status()
+                data = response.json()
+            parts: list[str] = []
+            for item in data.get("output") or []:
+                if item.get("type") == "message":
+                    for block in item.get("content") or []:
+                        if block.get("type") == "output_text":
+                            parts.append(str(block.get("text", "")))
+            return "".join(parts)
+
         payload: dict[str, Any] = {
             "model": model.id,
             "messages": [{"role": "system", "content": system_prompt}] + messages,
@@ -1471,7 +1523,34 @@ class ALoop:
         max_tokens: int | None = None,
         thinking: str | None = None,
         reasoning_effort: str | None = None,
+        # Per-stream()-call previous_response_id chain state for the
+        # Responses API path. None (e.g. from complete()) disables chaining.
+        chain: dict | None = None,
     ) -> AsyncIterator[dict]:
+        # Native Responses API providers (xAI) use a different wire format;
+        # the transport lives in responses_api.py and yields the same
+        # normalized deltas, so everything below stays chat-completions only.
+        if self.provider.api == "responses":
+            from .responses_api import stream_responses
+
+            async for delta in stream_responses(
+                model_config=self.model_config,
+                provider=self.provider,
+                api_key=self.api_key,
+                messages=messages,
+                system_prompt=system_prompt,
+                tool_schemas=tools,
+                response_format=response_format,
+                temperature=temperature,
+                max_tokens=max_tokens,
+                thinking=thinking,
+                reasoning_effort=reasoning_effort,
+                chain=chain,
+                max_retry_delay=self.max_retry_delay,
+            ):
+                yield delta
+            return
+
         payload: dict[str, Any] = {
             "model": self.model_config.id,
             "messages": (
