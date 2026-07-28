@@ -163,6 +163,9 @@ async def test_output_json_prints_structured_blob(monkeypatch, fake_env):
         "text": "the answer",
         "input_tokens": 3,
         "output_tokens": 5,
+        # Always present, including the 0 case: a consumer parsing this blob
+        # should not have to distinguish "key absent" from "no cache hit".
+        "cached_tokens": 0,
         "cost_usd": 0.000042,
         "model": "fake/model",
     }

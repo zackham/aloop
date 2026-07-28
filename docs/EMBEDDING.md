@@ -219,7 +219,7 @@ handle = await backend.executor.spawn(
 )
 result = await handle.result()
 print(result.text)            # child's last assistant text
-print(result.usage)           # input_tokens, output_tokens, cost_usd, model, turns
+print(result.usage)           # input_tokens, output_tokens, cached_tokens, cost_usd, model, turns
 ```
 
 Fork-path children share the parent's `ALoop` instance. Token usage rolls up into the parent's running totals; per-stream state (model, mode, session, permissions) is snapshotted before the spawn and restored after.
@@ -265,6 +265,9 @@ print(result.text)           # "4"
 print(result.cost_usd)       # 0.001
 print(result.input_tokens)   # 150
 print(result.output_tokens)  # 20
+print(result.cached_tokens)  # 120 — portion of input_tokens served from the
+                             # provider's prompt cache (~0.1x input price where
+                             # reported). 0 = no cache hit OR provider silent.
 print(result.model)          # "x-ai/grok-4.1-fast"
 print(result.turns)          # 1
 ```
@@ -288,7 +291,7 @@ Every event from `stream()` is an `InferenceEvent(type, data, timestamp, session
 | `TOOL_END` | `{"name": "bash", "id": "call_1", "result": "...", "is_error": false}` | Tool execution complete |
 | `TURN_END` | `{"iteration": 0, "turn_id": "...", "input_tokens": N, "output_tokens": N, "cost_usd": 0.01}` | Agent loop iteration ends |
 | `COMPACTION` | `{"messages_before": N, "messages_after": N, "tokens_saved": N}` | Context compacted |
-| `LOOP_END` | `{"text": "...", "session_id": "...", "input_tokens": N, "output_tokens": N, "cost_usd": 0.01, "model": "...", "turns": N}` | Final response |
+| `LOOP_END` | `{"text": "...", "session_id": "...", "input_tokens": N, "output_tokens": N, "cached_tokens": N, "cost_usd": 0.01, "model": "...", "turns": N}` | Final response |
 | `ERROR` | `{"message": "..."}` | Fatal error |
 
 ### Consuming events

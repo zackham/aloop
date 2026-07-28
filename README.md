@@ -75,7 +75,7 @@ aloop complete -m foo --json "list 3 colors as JSON"
 
 # Structured output: one-line JSON blob with text, tokens, cost, model
 aloop complete -m foo -o json "say hi"
-# -> {"text": "Hi!", "input_tokens": 4, "output_tokens": 2, "cost_usd": 6e-06, "model": "foo"}
+# -> {"text": "Hi!", "input_tokens": 4, "output_tokens": 2, "cached_tokens": 0, "cost_usd": 6e-06, "model": "foo"}
 ```
 
 Model precedence: `--model` > `--mode`'s model > `ALOOP_MODEL` env var > `default_model` in `~/.aloop/config.json` (or project `.aloop/config.json`). System prompt precedence: `--system-prompt` > `--system-prompt-file` > mode's `system_prompt` > none.

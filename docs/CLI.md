@@ -139,7 +139,7 @@ aloop -p --output-format stream-json "List all files"
 {"type": "tool_end", "name": "bash", "result": "README.md\nsrc/\ntests/", "is_error": false}
 {"type": "text", "text": "\n\nThe project contains..."}
 {"type": "turn_end", "iteration": 0, "turn_id": "abc123", "input_tokens": 150, "output_tokens": 80, "cost_usd": 0.001}
-{"type": "loop_end", "text": "...", "session_id": "abc123", "input_tokens": 150, "output_tokens": 80, "cost_usd": 0.001, "model": "x-ai/grok-4.1-fast", "turns": 1}
+{"type": "loop_end", "text": "...", "session_id": "abc123", "input_tokens": 150, "output_tokens": 80, "cached_tokens": 120, "cost_usd": 0.001, "model": "x-ai/grok-4.1-fast", "turns": 1}
 ```
 
 Good for: real-time streaming to a UI, log aggregation, building custom frontends.

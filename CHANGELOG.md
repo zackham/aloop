@@ -2,6 +2,21 @@
 
 All notable changes to aloop are documented here. Format follows [Keep a Changelog](https://keepachangelog.com/).
 
+## [0.11.0] - 2026-07-28
+
+### Added
+- **Prompt-cache read counting on the chat-completions path**: `cached_tokens` was previously read only on the xAI Responses path, so on every OpenAI-compatible provider — the default, OpenRouter included — prompt caching was unobservable. This matters most for providers that cache **automatically** (DeepSeek, Gemini 2.5+, Grok): there is nothing in the request to infer it from, so with no usage field read there was no way to distinguish a cached prefix from one re-billed in full. New `_cached_tokens_from_usage()` reads both conventions — flat `cached_tokens` (what `responses_api._normalize_usage` emits) and `prompt_tokens_details.cached_tokens` (OpenAI-compatible). Absent renders `0`; this is a read counter, not a measurement flag.
+- **`RunResult.cached_tokens`** and **`ALoop.usage["cached_tokens"]`**: the cached portion of `input_tokens`. Cache reads bill at ~0.1x input on every provider that reports them, so this is the difference between an input-token count and an input-token *bill*. Also carried on `LOOP_END` (both exit paths) and on subagent `AgentResult.usage`.
+
+### Fixed
+- **Fork-path `cached_tokens` rollup**: `InProcessExecutor` snapshots the parent's token counters across a fork spawn and adds the child's delta back on restore. The new counter has to participate in that rollup — `cached_tokens` is a *subset* of `input_tokens`, so leaving it at the child's value while `input_tokens` rolls up would make any `cached/input` hit-rate read artificially **low**, a lie in the exact metric the counter exists to report.
+
+### Notes
+- Cached tokens are deliberately **not** discounted in the estimated `cost_usd`. The multiplier is provider-specific (~0.1x anthropic/deepseek, ~0.25x openai/gemini/grok) and guessing wrong makes the estimate lie in the other direction. Providers that report `cost_usd_exact` (xAI) already bypass the estimate entirely.
+
+### Tests
+- 5 new: both naming conventions through `complete()`, absent-renders-zero, agent-loop propagation through `LOOP_END`, and the fork rollup (extends the existing `test_fork_spawn_restores_real_aloop_state` assertions).
+
 ## [0.10.0] - 2026-07-08
 
 ### Added

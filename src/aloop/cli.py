@@ -678,6 +678,7 @@ async def complete_once(
             "text": result.text,
             "input_tokens": result.input_tokens,
             "output_tokens": result.output_tokens,
+            "cached_tokens": result.cached_tokens,
             "cost_usd": result.cost_usd,
             "model": result.model,
         }

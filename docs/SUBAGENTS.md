@@ -234,7 +234,7 @@ class AgentResult:
     mode: str | None                   # None for fork-path children
     parent_session_id: str | None
     parent_turn_id: str | None
-    usage: dict                        # input_tokens, output_tokens, cost_usd, model, turns
+    usage: dict                        # input_tokens, output_tokens, cached_tokens, cost_usd, model, turns
 ```
 
 The `text` field is what the parent sees as the tool result body. It is the child's **last assistant text block** — not the full transcript, not a summary. There is no truncation.

@@ -136,7 +136,7 @@ All events are `InferenceEvent(type, data, timestamp, session_id, turn_id, tool_
 | `TOOL_END` | `{name, id, result, is_error}` | Tool execution complete |
 | `TURN_END` | `{iteration, turn_id, input_tokens, output_tokens, cost_usd}` | Loop iteration ends |
 | `COMPACTION` | `{messages_before, messages_after, tokens_saved}` | Context compacted |
-| `LOOP_END` | `{text, session_id, input_tokens, output_tokens, cost_usd, model, turns}` | Final response |
+| `LOOP_END` | `{text, session_id, input_tokens, output_tokens, cached_tokens, cost_usd, model, turns}` | Final response |
 | `ERROR` | `{message}` | Fatal error |
 
 ## Context Compaction

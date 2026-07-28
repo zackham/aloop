@@ -89,12 +89,13 @@ class InProcessExecutor:
         # The fork path reuses parent_loop (same instance), so the child
         # stream WILL clobber per-stream state — we restore after.
         #
-        # NOTE on token counters: _input_tokens and _output_tokens are
-        # snapshotted, but the restore logic ADDS the child's usage to
-        # the snapshot value rather than overwriting. This way child
-        # token usage rolls up into parent.cost_usd / parent.usage,
-        # while still preserving the parent's pre-fork tally (which the
-        # child's stream() call would otherwise reset to 0).
+        # NOTE on token counters: _input_tokens, _output_tokens and
+        # _cached_tokens are snapshotted, but the restore logic ADDS the
+        # child's usage to the snapshot value rather than overwriting.
+        # This way child token usage rolls up into parent.cost_usd /
+        # parent.usage, while still preserving the parent's pre-fork tally
+        # (which the child's stream() call would otherwise reset to 0).
+        # Any new counter added to ALoop must be added here too.
         parent_state_snapshot: dict | None = None
         if fork:
             if parent_session_id is None or parent_turn_id is None:
@@ -127,6 +128,7 @@ class InProcessExecutor:
             # tokens accumulate, other state is overwritten.
             parent_input_tokens_pre = parent_loop._input_tokens
             parent_output_tokens_pre = parent_loop._output_tokens
+            parent_cached_tokens_pre = parent_loop._cached_tokens
             child_loop = parent_loop  # reuse parent's ALoop instance
             wrapped_prompt = FORK_BOILERPLATE + prompt
             spawn_kind: Literal["fork", "fresh"] = "fork"
@@ -142,6 +144,7 @@ class InProcessExecutor:
             child_mode = mode
             parent_input_tokens_pre = 0
             parent_output_tokens_pre = 0
+            parent_cached_tokens_pre = 0
             # Generate a session_id for the child so spawn_metadata can
             # be persisted (fresh children otherwise have no place to
             # store lineage info). Retry on collision (very rare with
@@ -175,6 +178,7 @@ class InProcessExecutor:
                         usage_stats = {
                             "input_tokens": event.data.get("input_tokens", 0),
                             "output_tokens": event.data.get("output_tokens", 0),
+                            "cached_tokens": event.data.get("cached_tokens", 0),
                             "cost_usd": event.data.get("cost_usd"),
                             "model": event.data.get("model"),
                             "turns": event.data.get("turns", 0),
@@ -199,6 +203,13 @@ class InProcessExecutor:
                     )
                     parent_loop._output_tokens = (
                         parent_output_tokens_pre + parent_loop._output_tokens
+                    )
+                    # cached_tokens is a SUBSET of input_tokens, so it must
+                    # roll up on the same rule. Leaving it at the child's value
+                    # while input_tokens rolls up makes cached/input read
+                    # artificially LOW — a lie in the metric it exists to report.
+                    parent_loop._cached_tokens = (
+                        parent_cached_tokens_pre + parent_loop._cached_tokens
                     )
 
             # Load the child session ONCE and reuse it for both partial

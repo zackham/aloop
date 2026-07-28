@@ -778,6 +778,7 @@ class TestForkSpawnRestoresRealALoop:
             parent_loop._last_compaction = None
             parent_loop._input_tokens = 100
             parent_loop._output_tokens = 50
+            parent_loop._cached_tokens = 80
             parent_loop._last_usage = {"prompt_tokens": 100}
             parent_loop._last_usage_index = 7
 
@@ -803,7 +804,11 @@ class TestForkSpawnRestoresRealALoop:
                 yield {"type": "text", "text": "child output"}
                 yield {
                     "type": "usage",
-                    "usage": {"prompt_tokens": 25, "completion_tokens": 10},
+                    "usage": {
+                        "prompt_tokens": 25,
+                        "completion_tokens": 10,
+                        "prompt_tokens_details": {"cached_tokens": 20},
+                    },
                 }
 
             with (
@@ -846,6 +851,13 @@ class TestForkSpawnRestoresRealALoop:
             )
             assert parent_loop._output_tokens == 60, (
                 f"expected 60 (50 + 10), got {parent_loop._output_tokens}"
+            )
+            # cached_tokens is a SUBSET of input_tokens, so it must roll up on
+            # the same rule. Leaving it at the child's value while input_tokens
+            # rolls up would make cached/input read artificially low — a lie in
+            # the metric the counter exists to report.
+            assert parent_loop._cached_tokens == 100, (
+                f"expected 100 (80 + 20), got {parent_loop._cached_tokens}"
             )
 
             assert result.text == "child output"
