@@ -177,6 +177,12 @@ class RunResult:
     session_id: str | None = None
     input_tokens: int = 0
     output_tokens: int = 0
+    # Portion of input_tokens the provider served from its prompt cache. Reads
+    # bill at ~0.1x input on every provider that reports it, so this is the
+    # difference between an input-token count and an input-token *bill*.
+    # 0 is ambiguous by construction here (no cache vs. provider doesn't report);
+    # the honest read is `cached_tokens > 0` means caching is demonstrably working.
+    cached_tokens: int = 0
     cost_usd: float | None = None
     model: str | None = None
     turns: int = 0

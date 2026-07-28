@@ -364,3 +364,26 @@ def test_empty_tool_call_arguments_round_trip_as_valid_json():
         _json.loads(entry["function"]["arguments"])  # must not raise
     assert serialized[0]["function"]["arguments"] == "{}"
     assert serialized[1]["function"]["arguments"] == '{"x": 1}'
+
+
+async def test_run_propagates_cached_tokens_through_loop_end():
+    """The agent loop is where caching matters most — the prefix regrows every
+    iteration, so a cached-read count that stops at complete() misses the case
+    it was built for."""
+    from unittest.mock import patch as _patch
+
+    from aloop import ALoop
+
+    async def _stream(*a, **kw):
+        yield {"type": "text", "text": "done"}
+        yield {"type": "usage", "usage": {
+            "prompt_tokens": 5000, "completion_tokens": 20,
+            "prompt_tokens_details": {"cached_tokens": 4800},
+        }}
+
+    backend = ALoop(model="minimax-m2.5", api_key="test-key")
+    with _patch.object(backend, "_stream_completion", side_effect=_stream):
+        result = await backend.run("hi", persist_session=False)
+    assert result.input_tokens == 5000
+    assert result.cached_tokens == 4800
+    assert backend.usage["cached_tokens"] == 4800

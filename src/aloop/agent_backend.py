@@ -53,6 +53,29 @@ MAX_CONSECUTIVE_COMPACTION_FAILURES = 3
 MAX_SESSION_MODES_ENTRIES = 1000
 
 
+def _cached_tokens_from_usage(usage: dict) -> int:
+    """Prompt-cache read count, across both naming conventions we see.
+
+    Agent loops re-send a monotonically growing prefix every turn, so input
+    dominates the bill (85-98% of tokens in practice) and the cached share of it
+    is the single number that says whether that prefix is being paid for once or
+    every iteration. It was previously read only on the xAI Responses path, which
+    made caching unobservable on the chat-completions path every other provider
+    uses — and providers that cache AUTOMATICALLY (DeepSeek, Gemini 2.5+, Grok)
+    are exactly the ones where you cannot infer it from the request either.
+
+      - `cached_tokens` flat        — what responses_api._normalize_usage emits
+      - `prompt_tokens_details.cached_tokens` — OpenAI-compatible (OpenRouter et al)
+
+    Absent renders 0: this is a read counter, not a measurement flag.
+    """
+    flat = usage.get("cached_tokens")
+    if flat:
+        return int(flat)
+    details = usage.get("prompt_tokens_details") or usage.get("input_tokens_details") or {}
+    if isinstance(details, dict):
+        return int(details.get("cached_tokens", 0) or 0)
+    return 0
 
 
 class ALoop:
@@ -142,6 +165,8 @@ class ALoop:
 
         self._input_tokens = 0
         self._output_tokens = 0
+        # Subset of _input_tokens the provider served from its prompt cache.
+        self._cached_tokens = 0
         # Exact provider-billed cost accumulated from usage deltas (xAI
         # Responses). 0.0 means "not reported" → cost_usd falls back to the
         # registry-price estimate.
@@ -212,6 +237,7 @@ class ALoop:
         return {
             "input_tokens": self._input_tokens,
             "output_tokens": self._output_tokens,
+            "cached_tokens": self._cached_tokens,
             "cost_usd": self.cost_usd,
             "model": self.model_config.id,
         }
@@ -547,6 +573,7 @@ class ALoop:
 
         self._input_tokens = 0
         self._output_tokens = 0
+        self._cached_tokens = 0
         self._provider_cost_usd = 0.0
         self._last_usage = None
         self._last_usage_index = None
@@ -677,6 +704,7 @@ class ALoop:
                         self._output_tokens += int(
                             usage.get("completion_tokens", usage.get("output_tokens", 0)) or 0
                         )
+                        self._cached_tokens += _cached_tokens_from_usage(usage)
                         # Exact provider-billed cost (xAI Responses reports
                         # cost_in_usd_ticks). Preferred over the registry
                         # estimate in cost_usd when present.
@@ -780,6 +808,7 @@ class ALoop:
                     "session_id": effective_session_id,
                     "input_tokens": self._input_tokens,
                     "output_tokens": self._output_tokens,
+                    "cached_tokens": self._cached_tokens,
                     "cost_usd": self.cost_usd or None,
                     "model": self.model_config.id,
                     "turns": iteration_count,
@@ -839,6 +868,7 @@ class ALoop:
                     "session_id": effective_session_id,
                     "input_tokens": self._input_tokens,
                     "output_tokens": self._output_tokens,
+                    "cached_tokens": self._cached_tokens,
                     "cost_usd": self.cost_usd or None,
                     "model": self.model_config.id,
                     "turns": iteration_count,
@@ -1072,6 +1102,7 @@ class ALoop:
                     session_id=event.data.get("session_id"),
                     input_tokens=event.data.get("input_tokens", 0),
                     output_tokens=event.data.get("output_tokens", 0),
+                    cached_tokens=event.data.get("cached_tokens", 0),
                     cost_usd=event.data.get("cost_usd"),
                     model=event.data.get("model"),
                     turns=event.data.get("turns", 0),
@@ -1162,6 +1193,7 @@ class ALoop:
             text="".join(text_parts),
             input_tokens=input_tokens,
             output_tokens=output_tokens,
+            cached_tokens=_cached_tokens_from_usage(usage),
             cost_usd=cost,
             model=self.model_config.id,
             turns=1,

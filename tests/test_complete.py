@@ -218,3 +218,46 @@ async def test_complete_works_with_provider(provider_name):
     assert result.output_tokens == 50
     assert result.turns == 1
     assert result.model == backend.model_config.id
+
+# --- prompt-cache read counting -------------------------------------------------
+# Caching was previously observable only on the xAI Responses path, so on every
+# chat-completions provider — including the ones that cache AUTOMATICALLY and
+# therefore leave no trace in the request — you could not tell a cached prefix from
+# a re-billed one. These pin both naming conventions.
+
+async def test_complete_counts_openai_style_cached_tokens():
+    """OpenRouter / OpenAI-compatible: nested under prompt_tokens_details."""
+    async def _stream(*a, **kw):
+        yield {"type": "text", "text": "hi"}
+        yield {"type": "usage", "usage": {
+            "prompt_tokens": 1000, "completion_tokens": 50,
+            "prompt_tokens_details": {"cached_tokens": 900},
+        }}
+
+    backend = ALoop(model="minimax-m2.5", api_key="test-key")
+    with patch.object(backend, "_stream_completion", side_effect=_stream):
+        result = await backend.complete("x")
+    assert result.input_tokens == 1000
+    assert result.cached_tokens == 900
+
+
+async def test_complete_counts_flat_cached_tokens():
+    """responses_api._normalize_usage emits the flat key."""
+    async def _stream(*a, **kw):
+        yield {"type": "text", "text": "hi"}
+        yield {"type": "usage", "usage": {
+            "prompt_tokens": 1000, "completion_tokens": 50, "cached_tokens": 750,
+        }}
+
+    backend = ALoop(model="minimax-m2.5", api_key="test-key")
+    with patch.object(backend, "_stream_completion", side_effect=_stream):
+        result = await backend.complete("x")
+    assert result.cached_tokens == 750
+
+
+async def test_complete_cached_tokens_absent_is_zero():
+    """A provider that doesn't report caching must not crash or invent a number."""
+    backend = ALoop(model="minimax-m2.5", api_key="test-key")
+    with patch.object(backend, "_stream_completion", side_effect=_simple_stream):
+        result = await backend.complete("x")
+    assert result.cached_tokens == 0
