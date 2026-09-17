@@ -141,7 +141,7 @@ If your use case is one of these, aloop is built for it. If it's something else,
 | **Declarative permissions** | **Yes — config-level tool sets + path restrictions** | No (extensions handle gating) | No | No |
 | **ACP server** | **Built-in** | No | Community adapter | Community adapter |
 | Interactive TUI | **No (use pi-mono)** | **Yes — rich, polished, mature** | No (terminal product) | No |
-| Provider count | 6 tested + any OpenAI-compatible | **18+, including CLI subscriptions** | Anthropic only | OpenAI-native |
+| Provider count | 8 tested + any OpenAI-compatible | **18+, including CLI subscriptions** | Anthropic only | OpenAI-native |
 | Language | Python | TypeScript/Bun | Python/TypeScript | Python/TypeScript |
 | Codebase size | ~8.5K LOC | ~74K LOC | Full product | Framework |
 | Custom tools | `@tool` decorator + hooks | TypeScript extensions | MCP + plugins + hooks | Functions + MCP |
@@ -225,7 +225,7 @@ See [ACP](docs/ACP.md).
 
 ### Any model, any provider
 
-6 tested providers (OpenRouter, OpenAI, Anthropic, Google, Groq, DeepSeek) plus any OpenAI-compatible endpoint. Add custom providers in 4 lines of JSON, validate with `aloop providers validate`.
+8 tested providers (OpenRouter, OpenAI, Anthropic, Google, Groq, DeepSeek, xAI, Cerebras) plus any OpenAI-compatible endpoint. Add custom providers in 4 lines of JSON, validate with `aloop providers validate`.
 
 ```bash
 aloop --model x-ai/grok-4.1-fast "refactor this"

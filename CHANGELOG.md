@@ -2,6 +2,21 @@
 
 All notable changes to aloop are documented here. Format follows [Keep a Changelog](https://keepachangelog.com/).
 
+## [0.12.0] - 2026-09-16
+
+### Added
+- **Built-in `cerebras` provider** (`CEREBRAS_API_KEY`, OpenAI-compatible chat completions): `qwen-3.8-27b` and `gpt-oss-120b` at ~1850 tok/s, which puts a tool round in the tens of milliseconds rather than seconds. Note that OpenRouter's Cerebras endpoint carries gpt-oss alone — the qwen is reachable only first-party.
+- **`ProviderConfig.strict_payload`** (default `False`, also readable from `~/.aloop/providers.json`): marks an endpoint that answers an unknown request property with a 400 instead of ignoring it. Set on the built-in `cerebras`.
+
+### Fixed
+- **`turn_id` was going out on the wire.** The payload builder stripped `_synthetic` from each message and nothing else, so aloop's own session bookkeeping rode along in every request. Every provider we had used ignores it; Cerebras rejects it, which kills an agent loop on its *second* turn — the first assistant message is the one that carries a `turn_id`. New `wire_messages()` is now the single place messages become a request body, on both the streaming and the summarize path (compaction was building its own payload from raw session messages and would have 400'd separately).
+
+### Changed
+- The two payload accommodations that exist for one provider each are now off for `strict_payload` endpoints: the body `api_key` (for Modal-style endpoints that can't read the auth header — it was being sent to *every* chat-completions provider, credentials included) and the `reasoning_content` round-trip (DeepSeek requires it back; Cerebras 400s on it). Non-strict providers are unaffected.
+
+### Tests
+- 7 new (`test_strict_payload.py`): `wire_messages` strip/keep behavior and that it doesn't mutate the caller's history, the streaming payload under both a strict and a normal provider, the summarize payload, and `strict_payload` round-tripping through a user providers.json.
+
 ## [0.11.0] - 2026-07-28
 
 ### Added
