@@ -27,6 +27,13 @@ class ProviderConfig:
     # Wire format: "chat_completions" (OpenAI-compat, default) or "responses"
     # (xAI's native Responses API — see responses_api.py).
     api: str = "chat_completions"
+    # Endpoint REJECTS unknown request properties instead of ignoring them
+    # (Cerebras: 400 wrong_api_format). Drops the two payload accommodations
+    # that only exist for other providers — the body `api_key` (Modal-style
+    # endpoints that can't read the auth header) and the `reasoning_content`
+    # round-trip (DeepSeek). Leave False unless an endpoint 400s on a property
+    # it doesn't know.
+    strict_payload: bool = False
     notes: str = ""
 
 
@@ -94,6 +101,20 @@ PROVIDERS: dict[str, ProviderConfig] = {
             "set ALOOP_XAI_STORE=0 to disable storage + chaining."
         ),
     ),
+    "cerebras": ProviderConfig(
+        name="Cerebras",
+        base_url="https://api.cerebras.ai/v1/chat/completions",
+        env_key="CEREBRAS_API_KEY",
+        status="tested",
+        strict_payload=True,
+        notes=(
+            "Wafer-scale inference — ~1850 tok/s on qwen-3.8-27b, so tool rounds "
+            "return in tens of ms. Model IDs: qwen-3.8-27b, gpt-oss-120b. Validates "
+            "the request strictly: any property it doesn't know is a 400, which is "
+            "what strict_payload is for. Reasoning defaults to high; "
+            "reasoning_effort='none' turns it off."
+        ),
+    ),
     "together": ProviderConfig(
         name="Together AI",
         base_url="https://api.together.xyz/v1/chat/completions",
@@ -140,6 +161,7 @@ def _load_user_providers() -> dict[str, ProviderConfig]:
             status="community",
             extra_headers=raw.get("extra_headers", {}),
             api=raw.get("api", "chat_completions"),
+            strict_payload=bool(raw.get("strict_payload", False)),
             notes=raw.get("notes", "User-configured provider."),
         )
     return custom

@@ -51,6 +51,20 @@ MAX_CONSECUTIVE_COMPACTION_FAILURES = 3
 # Cap for _session_modes dict so long-running parents that spawn many
 # child sessions don't leak memory. FIFO eviction once the cap is hit.
 MAX_SESSION_MODES_ENTRIES = 1000
+# Bookkeeping aloop hangs on its own message dicts. Part of the session store,
+# never part of a provider's wire format.
+INTERNAL_MESSAGE_KEYS = frozenset({"_synthetic", "turn_id"})
+
+
+def wire_messages(messages: list[dict], *, strict: bool = False) -> list[dict]:
+    """Messages as the endpoint sees them, with aloop's bookkeeping stripped.
+
+    `reasoning_content` is on the assistant message because DeepSeek requires
+    it back; providers that don't know it ignore it, so it stays for everyone
+    but a strict_payload endpoint, which 400s on it.
+    """
+    drop = INTERNAL_MESSAGE_KEYS | ({"reasoning_content"} if strict else frozenset())
+    return [{k: v for k, v in m.items() if k not in drop} for m in messages]
 
 
 def _cached_tokens_from_usage(usage: dict) -> int:
@@ -1296,7 +1310,10 @@ class ALoop:
 
         payload: dict[str, Any] = {
             "model": model.id,
-            "messages": [{"role": "system", "content": system_prompt}] + messages,
+            "messages": (
+                [{"role": "system", "content": system_prompt}]
+                + wire_messages(messages, strict=self.provider.strict_payload)
+            ),
             "max_tokens": min(4096, model.max_output),
             "stream": False,
         }
@@ -1307,7 +1324,7 @@ class ALoop:
         headers = {"Authorization": f"Bearer {self.api_key}"}
         headers.update(self.provider.extra_headers)
 
-        if self.api_key:
+        if self.api_key and not self.provider.strict_payload:
             payload["api_key"] = self.api_key
 
         timeout = httpx.Timeout(timeout=120.0, connect=30.0)
@@ -1587,7 +1604,7 @@ class ALoop:
             "model": self.model_config.id,
             "messages": (
                 ([{"role": "system", "content": system_prompt}] if system_prompt else [])
-                + [{k: v for k, v in m.items() if k != "_synthetic"} for m in messages]
+                + wire_messages(messages, strict=self.provider.strict_payload)
             ),
             "stream": True,
             "stream_options": {"include_usage": True},
@@ -1638,7 +1655,7 @@ class ALoop:
         headers.update(self.provider.extra_headers)
 
         # Include api_key in body for endpoints that can't read headers (e.g. Modal)
-        if self.api_key:
+        if self.api_key and not self.provider.strict_payload:
             payload["api_key"] = self.api_key
 
         for attempt in range(MAX_RETRIES + 1):
