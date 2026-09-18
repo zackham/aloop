@@ -27,7 +27,7 @@ Compaction triggers automatically when:
 estimated_tokens > context_window - reserve_tokens
 ```
 
-Default `reserve_tokens` is 16,384 — this leaves room for the model's response and tool calls. The check runs after every turn in the agent loop.
+Set `max_context_tokens` to compact at a lower context size when repeated input cost matters; it never expands the model window. Default `reserve_tokens` is 16,384 — this leaves room for the model's response and tool calls. The check runs after every turn in the agent loop.
 
 ## What gets preserved
 
@@ -87,7 +87,7 @@ Files are sorted by mtime (most recently modified first). Files already visible 
 
 ## Large tool result persistence
 
-Tool results exceeding 50,000 characters are persisted to disk instead of staying in the conversation history. The model receives a 2K preview plus a file path it can read back if needed.
+Tool results exceeding 20,000 characters are persisted to disk instead of staying in the conversation history. The model receives the first and last 2K characters plus a path to search or read in small ranges. The full result is saved before any preview is taken.
 
 ```
 <persisted-output>
@@ -100,7 +100,7 @@ Preview (first ~2000 bytes):
 </persisted-output>
 ```
 
-`read_file` results are exempt — persisting a file read so the model reads it back would be circular.
+`read_file` results are exempt from this second persistence layer. The built-in reader limits each window to 20,000 characters and provides a continuation offset. Built-in shell streams keep bounded memory and save up to 16 MiB per stream; reaching that file limit is explicit.
 
 ## Fork safety
 

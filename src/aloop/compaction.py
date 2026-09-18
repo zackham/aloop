@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import hashlib
 import logging
 import math
 import time
@@ -15,7 +16,7 @@ logger = logging.getLogger(__name__)
 
 from . import get_project_root
 
-MAX_TOOL_RESULT_CHARS = 50_000  # persistence threshold
+MAX_TOOL_RESULT_CHARS = 20_000
 PREVIEW_SIZE_BYTES = 2_000  # head preview for persisted results
 PERSISTED_OUTPUT_TAG = "<persisted-output>"
 PERSISTED_OUTPUT_CLOSING_TAG = "</persisted-output>"
@@ -34,6 +35,7 @@ class CompactionSettings:
     reserve_tokens: int = 16_384
     keep_recent_tokens: int = 20_000
     max_tool_result_chars: int = MAX_TOOL_RESULT_CHARS
+    max_context_tokens: int | None = None
     compact_instructions: str | None = None  # appended to summarization prompt
 
 
@@ -50,7 +52,7 @@ def get_compaction_settings() -> CompactionSettings:
             from .utils import load_jsonc
             data = load_jsonc(_get_compaction_config_path())
             for key in ("reserve_tokens", "keep_recent_tokens",
-                        "max_tool_result_chars", "compact_instructions"):
+                        "max_tool_result_chars", "max_context_tokens", "compact_instructions"):
                 if key in data:
                     overrides[key] = data[key]
         except (OSError, json.JSONDecodeError):
@@ -141,7 +143,8 @@ def estimate_message_tokens(msg: dict) -> int:
         chars += len(str(fn.get("name", "")))
         chars += len(str(fn.get("arguments", "")))
 
-    return math.ceil(chars / 4) if chars > 0 else 0
+    reasoning_tokens = int((msg.get("_responses") or {}).get("reasoning_tokens", 0) or 0)
+    return (math.ceil(chars / 4) if chars > 0 else 0) + reasoning_tokens
 
 
 def estimate_context_tokens(
@@ -172,7 +175,10 @@ def should_compact(
 ) -> bool:
     if not settings.enabled:
         return False
-    return context_tokens > max(0, context_window - settings.reserve_tokens)
+    threshold = max(0, context_window - settings.reserve_tokens)
+    if settings.max_context_tokens is not None:
+        threshold = min(threshold, settings.max_context_tokens)
+    return context_tokens > threshold
 
 
 def extract_file_ops(
@@ -364,10 +370,14 @@ def persist_tool_result(
             f"{PERSISTED_OUTPUT_CLOSING_TAG}"
         )
 
-    overflow_dir.mkdir(parents=True, exist_ok=True)
     ext = ".json" if content.lstrip().startswith(("{", "[")) else ".txt"
-    filepath = overflow_dir / f"{tool_call_id}{ext}"
-    filepath.write_text(content, encoding="utf-8")
+    safe_id = tool_call_id if tool_call_id and all(c.isalnum() or c in "_-" for c in tool_call_id) else hashlib.sha256(tool_call_id.encode()).hexdigest()
+    filepath = overflow_dir / f"{safe_id}{ext}"
+    try:
+        overflow_dir.mkdir(parents=True, exist_ok=True)
+        filepath.write_text(content, encoding="utf-8")
+    except OSError:
+        return persist_tool_result(content, tool_name, tool_call_id, max_chars=max_chars)
 
     preview = _generate_preview(content)
     has_more = len(content) > PREVIEW_SIZE_BYTES
@@ -377,7 +387,8 @@ def persist_tool_result(
         f"Output too large ({len(content):,} chars). Full output saved to: {filepath}\n\n"
         f"Preview (first ~{PREVIEW_SIZE_BYTES} bytes):\n"
         f"{preview}"
-        + ("\n...\n" if has_more else "\n")
+        + ("\n...\nLast characters:\n" + content[-PREVIEW_SIZE_BYTES:] + "\n" if has_more else "\n")
+        + ("Query the saved JSON with jq/python; avoid reading it all back.\n" if ext == ".json" else "Search the saved file or read a small line range.\n")
         + PERSISTED_OUTPUT_CLOSING_TAG
     )
 

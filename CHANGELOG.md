@@ -2,6 +2,12 @@
 
 All notable changes to aloop are documented here. Format follows [Keep a Changelog](https://keepachangelog.com/).
 
+## [0.13.0] - 2026-09-17
+
+- Responses sessions retain provider output items, including encrypted reasoning, across turns and process restarts. Stable session cache keys and content fingerprints preserve valid prefixes and invalidate edited history.
+- Large tool results are saved before bounding their model-visible preview; previews include the tail. Shell output is streamed to bounded local artifacts, and file reads provide bounded windows with continuation offsets.
+- Optional `CompactionSettings.max_context_tokens` limits accumulated context below the model's capacity. Defaults remain provider independent.
+
 ## [0.12.0] - 2026-09-16
 
 ### Added

@@ -221,7 +221,7 @@ class TestStreamResponses:
 
         # Normalized deltas
         kinds = [d["type"] for d in deltas]
-        assert kinds == ["thinking", "text", "text", "usage"]
+        assert kinds == ["thinking", "text", "text", "response_state", "usage"]
         usage = deltas[-1]["usage"]
         assert usage["input_tokens"] == usage["prompt_tokens"] == 100
         assert usage["output_tokens"] == usage["completion_tokens"] == 50

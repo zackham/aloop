@@ -30,13 +30,14 @@ cost instead of estimating from registry prices.
 
 Chaining requires `store: true` (xAI retains stored responses ~30 days).
 Set ALOOP_XAI_STORE=0 to disable storage AND chaining — every round then
-re-sends full history and leaves nothing at rest, at the cost of losing
-cross-round reasoning context and most cache hits.
+re-sends full history. Opaque reasoning items remain in the local session
+and are replayed on later turns, including after a process restart.
 """
 
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import json
 import os
 from typing import Any, AsyncIterator
@@ -67,7 +68,12 @@ def store_enabled() -> bool:
     return os.environ.get("ALOOP_XAI_STORE", "1").strip().lower() not in {"0", "false", "no"}
 
 
-def build_input_items(messages: list[dict[str, Any]], start: int = 0) -> list[dict]:
+def assistant_fingerprint(message: dict) -> str:
+    visible = {key: message.get(key) for key in ("content", "tool_calls")}
+    return hashlib.sha256(json.dumps(visible, sort_keys=True).encode()).hexdigest()
+
+
+def build_input_items(messages: list[dict[str, Any]], start: int = 0, *, model_id: str | None = None) -> list[dict]:
     """Convert aloop chat-format messages to Responses API input items.
 
     Field whitelist per item type — the Responses endpoint validates input
@@ -84,6 +90,11 @@ def build_input_items(messages: list[dict[str, Any]], start: int = 0) -> list[di
                 "output": _content_str(m.get("content")),
             })
         elif role == "assistant":
+            saved = m.get("_responses") or {}
+            if (saved.get("output") and saved.get("fingerprint") == assistant_fingerprint(m)
+                    and (model_id is None or saved.get("model") == model_id)):
+                items.extend(saved["output"])
+                continue
             content = m.get("content")
             if isinstance(content, str) and content.strip():
                 items.append({"role": "assistant", "content": content})
@@ -171,22 +182,8 @@ def text_format_from_response_format(response_format: dict | None) -> dict | Non
     return {"format": response_format}
 
 
-def _fingerprint(messages: list[dict], count: int) -> int:
-    """Cheap structural fingerprint of a message prefix.
-
-    Detects rewrites (compaction, session edits) that invalidate the
-    server-side chain without hashing full content.
-    """
-    parts = []
-    for m in messages[:count]:
-        content = m.get("content")
-        parts.append((
-            m.get("role", ""),
-            m.get("turn_id", ""),
-            -1 if content is None else len(str(content)),
-            len(m.get("tool_calls") or []),
-        ))
-    return hash(tuple(parts))
+def _fingerprint(messages: list[dict], count: int) -> str:
+    return hashlib.sha256(json.dumps(build_input_items(messages[:count]), sort_keys=True).encode()).hexdigest()
 
 
 def _chain_ready(chain: dict | None, messages: list[dict]) -> bool:
@@ -201,7 +198,10 @@ def _chain_ready(chain: dict | None, messages: list[dict]) -> bool:
         return False
     # messages[covered-1] is the assistant tool-call message the server
     # already holds as its own output.
-    return (messages[covered - 1] or {}).get("role") == "assistant"
+    assistant = messages[covered - 1] or {}
+    return assistant.get("role") == "assistant" and (
+        not chain.get("assistant_fp") or assistant_fingerprint(assistant) == chain["assistant_fp"]
+    )
 
 
 def _normalize_usage(u: dict) -> dict:
@@ -236,6 +236,7 @@ async def stream_responses(
     thinking: str | None = None,  # noqa: ARG001 — grok reasoning can't be disabled
     reasoning_effort: str | None = None,
     chain: dict | None = None,
+    prompt_cache_key: str | None = None,
     max_retry_delay: float = 60.0,
 ) -> AsyncIterator[dict]:
     """Stream one model turn via /v1/responses, yielding normalized deltas.
@@ -253,22 +254,31 @@ async def stream_responses(
     previous_response_not_found error it falls back to a full rebuild.
     """
     store = store_enabled()
+    config_fp = hashlib.sha256(json.dumps({
+        "model": model_config.id, "endpoint": provider.base_url, "system": system_prompt,
+        "tools": tool_schemas, "reasoning_effort": reasoning_effort,
+    }, sort_keys=True).encode()).hexdigest()
+    if chain and chain.get("config_fp", config_fp) != config_fp:
+        chain.clear()
 
     def _build_payload() -> dict:
         chained = chain is not None and store and _chain_ready(chain, messages)
         if chained:
-            input_items = build_input_items(messages, start=chain["covered"])
+            input_items = build_input_items(messages, start=chain["covered"], model_id=model_config.id)
         else:
             input_items = (
                 [{"role": "system", "content": system_prompt}] if system_prompt else []
-            ) + build_input_items(messages)
+            ) + build_input_items(messages, model_id=model_config.id)
         payload: dict[str, Any] = {
             "model": model_config.id,
             "input": input_items,
             "stream": True,
             "store": store,
+            "include": ["reasoning.encrypted_content"],
             "max_output_tokens": max_tokens if max_tokens is not None else min(8192, model_config.max_output),
         }
+        if prompt_cache_key:
+            payload["prompt_cache_key"] = prompt_cache_key
         if chained:
             payload["previous_response_id"] = chain["prev_id"]
         if temperature is not None:
@@ -344,6 +354,10 @@ async def stream_responses(
 
                         elif etype in _TERMINAL_EVENTS:
                             resp_obj = event.get("response") or {}
+                            yield {"type": "response_state", "state": {
+                                "model": model_config.id, "output": resp_obj.get("output") or [],
+                                "reasoning_tokens": int(((resp_obj.get("usage") or {}).get("output_tokens_details") or {}).get("reasoning_tokens", 0) or 0),
+                            }}
                             had_tool_calls = False
                             index = 0
                             for item in resp_obj.get("output") or []:
@@ -373,6 +387,14 @@ async def stream_responses(
                                     chain["len_at_request"] = len_at_request
                                     chain["covered"] = len_at_request + 1
                                     chain["fp"] = _fingerprint(messages, len_at_request)
+                                    text = "".join(part.get("text", "") for item in resp_obj.get("output", [])
+                                                   if item.get("type") == "message" for part in item.get("content", [])
+                                                   if part.get("type") == "output_text")
+                                    calls = [{"id": item.get("call_id", ""), "type": "function", "function": {
+                                        "name": item.get("name", ""), "arguments": item.get("arguments") or "{}",
+                                    }} for item in resp_obj.get("output", []) if item.get("type") == "function_call"]
+                                    chain["assistant_fp"] = assistant_fingerprint({"content": text or None, "tool_calls": calls})
+                                    chain["config_fp"] = config_fp
                                 else:
                                     chain.clear()
 

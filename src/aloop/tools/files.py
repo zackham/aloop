@@ -7,6 +7,8 @@ from pathlib import Path
 from ..tools_base import ToolDef, ToolResult
 from .. import get_project_root
 
+READ_MAX_CHARS = 20_000
+
 
 def _resolve_path(path_str: str) -> Path:
     path = Path(path_str)
@@ -27,13 +29,13 @@ def _check_path(path_str: str, allow_write: bool = False) -> Path:
 
 read_file_tool = ToolDef(
     name="read_file",
-    description="Read file contents with optional line offset and limit.",
+    description="Read a bounded file window. Use offset and limit to continue; search first when you only need a particular section.",
     parameters={
         "type": "object",
         "properties": {
             "path": {"type": "string", "description": "Absolute or repo-relative file path"},
             "offset": {"type": "integer", "description": "Start line (0-indexed)", "default": 0},
-            "limit": {"type": "integer", "description": "Max lines to read", "default": 2000},
+            "limit": {"type": "integer", "description": "Max lines to read; output capped at 20000 characters", "default": 400},
         },
         "required": ["path"],
     },
@@ -41,20 +43,31 @@ read_file_tool = ToolDef(
 )
 
 
-async def _read_file(path: str, offset: int = 0, limit: int = 2000) -> ToolResult:
+async def _read_file(path: str, offset: int = 0, limit: int = 400) -> ToolResult:
     try:
         resolved = _check_path(path, allow_write=False)
         if not resolved.exists():
             return ToolResult(content=f"File not found: {path}", is_error=True)
 
-        lines = resolved.read_text(encoding="utf-8").splitlines()
         start = max(0, int(offset))
         max_lines = max(1, min(int(limit), 5000))
-        selected = lines[start : start + max_lines]
-
-        content = "\n".join(f"{i + start + 1}: {line}" for i, line in enumerate(selected))
-        if len(lines) > start + max_lines:
-            content += f"\n... ({len(lines) - start - max_lines} more lines)"
+        selected = []
+        size = 0
+        with resolved.open(encoding="utf-8") as source:
+            for index, line in enumerate(source):
+                if index < start:
+                    continue
+                text = f"{index + 1}: {line.rstrip(chr(10))}"
+                if len(selected) >= max_lines or (selected and size + len(text) + 1 > READ_MAX_CHARS):
+                    selected.append(f"[More content: read_file offset={index}, with a smaller limit if appropriate.]")
+                    break
+                if len(text) > READ_MAX_CHARS:
+                    selected.append(text[:READ_MAX_CHARS])
+                    selected.append(f"[Line {index + 1} truncated. Query this long line using bash and python/jq; repeating this read returns the same prefix.]")
+                    break
+                selected.append(text)
+                size += len(text) + 1
+        content = "\n".join(selected)
 
         return ToolResult(content=content)
     except PermissionError as exc:

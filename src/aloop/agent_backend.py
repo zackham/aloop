@@ -46,14 +46,13 @@ from .types import EventType, InferenceError, InferenceEvent, RunResult
 MAX_RETRIES = 2
 RETRY_DELAY = 1.0
 RETRYABLE_CODES = {429, 502, 503, 504}
-MAX_TOOL_OUTPUT = 50_000  # absolute hard cap (safety net)
 MAX_CONSECUTIVE_COMPACTION_FAILURES = 3
 # Cap for _session_modes dict so long-running parents that spawn many
 # child sessions don't leak memory. FIFO eviction once the cap is hit.
 MAX_SESSION_MODES_ENTRIES = 1000
 # Bookkeeping aloop hangs on its own message dicts. Part of the session store,
 # never part of a provider's wire format.
-INTERNAL_MESSAGE_KEYS = frozenset({"_synthetic", "turn_id"})
+INTERNAL_MESSAGE_KEYS = frozenset({"_synthetic", "turn_id", "_responses"})
 
 
 def wire_messages(messages: list[dict], *, strict: bool = False) -> list[dict]:
@@ -346,6 +345,7 @@ class ALoop:
                     reserve_tokens=mc.get("reserve_tokens", effective_compaction.reserve_tokens),
                     keep_recent_tokens=mc.get("keep_recent_tokens", effective_compaction.keep_recent_tokens),
                     max_tool_result_chars=mc.get("max_tool_result_chars", effective_compaction.max_tool_result_chars),
+                    max_context_tokens=mc.get("max_context_tokens", effective_compaction.max_context_tokens),
                     compact_instructions=mc.get("compact_instructions", effective_compaction.compact_instructions),
                 )
             if "max_iterations" in mode_config:
@@ -652,6 +652,7 @@ class ALoop:
             reasoning = ""
             tool_calls: list[dict[str, Any]] = []
             turn_usage: dict | None = None
+            response_state: dict | None = None
             in_thinking = False
 
             def _close_thinking():
@@ -708,6 +709,9 @@ class ALoop:
                         if end_evt is not None:
                             yield end_evt
                         self._accumulate_tool_call(tool_calls, delta)
+
+                    elif delta_type == "response_state":
+                        response_state = delta["state"]
 
                     elif delta_type == "usage":
                         usage = delta.get("usage") or {}
@@ -792,6 +796,11 @@ class ALoop:
             # providers ignore unknown fields.
             if reasoning:
                 assistant_msg["reasoning_content"] = reasoning
+            if response_state:
+                from .responses_api import assistant_fingerprint
+                assistant_msg["_responses"] = {
+                    **response_state, "fingerprint": assistant_fingerprint(assistant_msg),
+                }
 
             # Empty response guard — model returned no content and no tool_calls
             if not tool_calls and not content:
@@ -932,7 +941,7 @@ class ALoop:
 
                 overflow_dir = session.session_dir / f"{session.session_id}_tool_results" if session else None
                 persisted = persist_tool_result(
-                    result.content[:MAX_TOOL_OUTPUT],
+                    result.content,
                     tool_name=name,
                     tool_call_id=tool_call_id,
                     overflow_dir=overflow_dir,
@@ -1004,6 +1013,7 @@ class ALoop:
                                     reserve_tokens=self.compaction_settings.reserve_tokens,
                                     keep_recent_tokens=self.compaction_settings.keep_recent_tokens,
                                     max_tool_result_chars=self.compaction_settings.max_tool_result_chars,
+                                    max_context_tokens=self.compaction_settings.max_context_tokens,
                                     compact_instructions=combined,
                                 )
 
@@ -1595,6 +1605,7 @@ class ALoop:
                 thinking=thinking,
                 reasoning_effort=reasoning_effort,
                 chain=chain,
+                prompt_cache_key=(self._current_session.session_id if getattr(self, "_current_session", None) else None),
                 max_retry_delay=self.max_retry_delay,
             ):
                 yield delta

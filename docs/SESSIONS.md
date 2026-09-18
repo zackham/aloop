@@ -258,3 +258,11 @@ Forking mid-tool-chain (after the assistant requested a tool call but before pro
 ### Why no merge
 
 Conversation branches aren't code — there's no meaningful automatic merge of divergent conversation paths. If you need to combine insights from two branches, fork a new session and reference what you want. The fork graph is always a tree, never a DAG.
+
+## Responses API continuity
+
+Assistant messages persist the original provider output items, including opaque encrypted reasoning, under internal `_responses` metadata. Resuming a session replays those items in their original order. Editing the visible assistant message or switching model invalidates that message's saved output; compaction retains metadata only on messages kept intact. Chat Completions requests strip the internal metadata. Legacy sessions continue normally but cannot recover reasoning omitted by older versions.
+
+Responses requests use the session ID as `prompt_cache_key`. Hosts can override it in a trusted gateway. Server-side response chaining remains scoped to one invocation; cross-turn continuity does not require accepting another turn's response ID. `ALOOP_XAI_STORE=0` disables server storage and chaining while retaining local encrypted reasoning for replay. Caching remains best effort.
+
+The output-retention and bounded-preview designs were informed by [Grok Build](https://github.com/xai-org/grok-build/tree/a28ee2b2063426e8816e380ccea528b9de95e5da), independently implemented for aloop.
