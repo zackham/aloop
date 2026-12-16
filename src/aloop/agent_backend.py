@@ -55,6 +55,15 @@ MAX_SESSION_MODES_ENTRIES = 1000
 INTERNAL_MESSAGE_KEYS = frozenset({"_synthetic", "turn_id", "_responses"})
 
 
+def provider_routing(model) -> dict | None:
+    """The request's `provider` object: the model's routing preferences, with its
+    `order` merged in; None when it has neither."""
+    routing = dict(getattr(model, "provider_preferences", None) or {})
+    if model.provider_order:
+        routing["order"] = list(model.provider_order)
+    return routing or None
+
+
 def wire_messages(messages: list[dict], *, strict: bool = False) -> list[dict]:
     """Messages as the endpoint sees them, with aloop's bookkeeping stripped.
 
@@ -1328,8 +1337,9 @@ class ALoop:
             "stream": False,
         }
 
-        if self.provider.supports_provider_routing and model.provider_order:
-            payload["provider"] = {"order": list(model.provider_order)}
+        routing = provider_routing(model) if self.provider.supports_provider_routing else None
+        if routing:
+            payload["provider"] = routing
 
         headers = {"Authorization": f"Bearer {self.api_key}"}
         headers.update(self.provider.extra_headers)
@@ -1632,8 +1642,9 @@ class ALoop:
             payload["tools"] = tools
             payload["tool_choice"] = "auto"
 
-        if self.provider.supports_provider_routing and self.model_config.provider_order:
-            payload["provider"] = {"order": list(self.model_config.provider_order)}
+        routing = provider_routing(self.model_config) if self.provider.supports_provider_routing else None
+        if routing:
+            payload["provider"] = routing
 
         # Reasoning controls (DeepSeek V4 and other reasoning-capable providers).
         if self.provider.supports_provider_routing:
@@ -1728,7 +1739,9 @@ class ALoop:
                                     yield merged
 
                             if chunk.get("usage"):
-                                yield {"type": "usage", "usage": chunk["usage"]}
+                                # OpenRouter names the provider that served the request.
+                                served = {"provider": chunk["provider"]} if chunk.get("provider") else {}
+                                yield {"type": "usage", "usage": chunk["usage"], **served}
 
                     return
 

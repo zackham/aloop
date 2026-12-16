@@ -5,7 +5,7 @@ out of the box. The registry adds short aliases and cost tracking metadata.
 """
 
 import json
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
 
@@ -31,6 +31,10 @@ class ModelConfig:
     supports_tools: bool = True
     supports_images: bool = False
     provider_order: tuple[str, ...] | None = None
+    # More provider-routing preferences, sent as the request's `provider` object
+    # with `order` merged in (OpenRouter: {"zdr": True, "data_collection": "deny",
+    # "require_parameters": True}). Kept out of the hash: a dict isn't hashable.
+    provider_preferences: dict | None = field(default=None, hash=False)
     tier: str = "background"
     stream_timeout: float = 60.0
     enabled: bool = True
@@ -49,6 +53,9 @@ def _normalize(raw: dict) -> dict:
     provider_order = normalized.get("provider_order")
     if isinstance(provider_order, list):
         normalized["provider_order"] = tuple(provider_order)
+    preferences = normalized.get("provider_preferences")
+    if preferences is not None and not isinstance(preferences, dict):
+        normalized.pop("provider_preferences")
     return normalized
 
 
